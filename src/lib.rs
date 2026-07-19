@@ -5,12 +5,14 @@
 //! so consumers can handle any supported device uniformly.
 
 pub mod device;
+pub mod discovery;
 pub mod error;
 pub mod guardrail;
 pub mod model;
 pub mod target;
 
 pub use device::{Discovered, SmartDevice};
+pub use discovery::{detect_local_cidr, discover, hosts_in_cidr};
 pub use error::{Error, Result};
 pub use guardrail::{Hazard, classify};
 pub use model::{
