@@ -107,6 +107,35 @@ pub struct Capabilities {
     pub console: bool,
 }
 
+/// A SUCCESSFUL reading of one device. There is no "offline snapshot": offline is the
+/// consumer's `Result::Err` from `SmartDevice::status()`. Every telemetry field is
+/// `Option`/`Vec` so absence is first-class and never a fabricated `0`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeviceSnapshot {
+    pub host: String,
+    pub name: Option<String>,
+    pub model: Option<String>,
+    pub generation: Option<String>,
+    pub capabilities: Capabilities,
+    pub relays: Vec<Relay>,
+    pub energy: Option<Energy>,
+    pub signal: Option<Signal>,
+    pub temperature_c: Option<f64>,
+    pub firmware: Option<Firmware>,
+    pub net: NetInfo,
+    pub uptime: Option<String>,
+}
+
+impl DeviceSnapshot {
+    /// Display name: `name` if present and non-empty, else the host.
+    pub fn display_name(&self) -> &str {
+        match &self.name {
+            Some(n) if !n.is_empty() => n,
+            _ => &self.host,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +172,43 @@ mod tests {
         assert_eq!(energy.total_kwh, None);
         assert_eq!(energy.voltage_v, None);
         assert_eq!(energy.current_a, None);
+    }
+
+    #[test]
+    fn device_snapshot_display_name_falls_back_to_host() {
+        let snapshot = DeviceSnapshot {
+            host: "192.0.2.10".to_string(),
+            ..Default::default()
+        };
+
+        assert_eq!(snapshot.display_name(), "192.0.2.10");
+    }
+
+    #[test]
+    fn device_snapshot_display_name_prefers_name() {
+        let snapshot = DeviceSnapshot {
+            host: "192.0.2.10".to_string(),
+            name: Some("Freezer".to_string()),
+            ..Default::default()
+        };
+
+        assert_eq!(snapshot.display_name(), "Freezer");
+    }
+
+    #[test]
+    fn device_snapshot_default_telemetry_is_absent() {
+        let snapshot = DeviceSnapshot::default();
+
+        assert!(snapshot.energy.is_none());
+        assert!(snapshot.signal.is_none());
+        assert!(snapshot.temperature_c.is_none());
+        assert!(snapshot.firmware.is_none());
+        assert!(snapshot.uptime.is_none());
+        assert!(snapshot.name.is_none());
+        assert!(snapshot.model.is_none());
+        assert!(snapshot.generation.is_none());
+        assert!(snapshot.relays.is_empty());
+        assert_eq!(snapshot.capabilities, Capabilities::default());
+        assert_eq!(snapshot.net, NetInfo::default());
     }
 }
