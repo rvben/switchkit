@@ -6,11 +6,13 @@
 
 pub mod device;
 pub mod error;
+pub mod guardrail;
 pub mod model;
 pub mod target;
 
 pub use device::{Discovered, SmartDevice};
 pub use error::{Error, Result};
+pub use guardrail::{Hazard, classify};
 pub use model::{
     Capabilities, DeviceSnapshot, Energy, Firmware, NetInfo, PowerAction, Relay, RelayState, Signal,
 };
