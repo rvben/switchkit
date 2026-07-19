@@ -4,10 +4,12 @@
 //! that vendor-specific crates (`tasmota-core`, `shelly-core`) implement against,
 //! so consumers can handle any supported device uniformly.
 
+pub mod device;
 pub mod error;
 pub mod model;
 pub mod target;
 
+pub use device::{Discovered, SmartDevice};
 pub use error::{Error, Result};
 pub use model::{
     Capabilities, DeviceSnapshot, Energy, Firmware, NetInfo, PowerAction, Relay, RelayState, Signal,
