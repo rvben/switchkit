@@ -5,8 +5,9 @@ use crate::model::{DeviceSnapshot, PowerAction, Relay};
 use crate::target::{DeviceTarget, Vendor};
 
 /// A vendor client. ONE implementation IS one vendor and serves MANY devices - methods take
-/// a `&DeviceTarget`, so it is a shared, stateless client, NOT a per-device object. Blocking
-/// I/O (cores use `ureq`); a consumer on an async runtime wraps calls in `spawn_blocking`.
+/// a `&DeviceTarget`, so it is a shared, stateless client, NOT a per-device object. I/O methods
+/// are async so a caller on an async runtime awaits them directly.
+#[async_trait::async_trait]
 pub trait SmartDevice: Send + Sync {
     fn vendor(&self) -> Vendor;
 
@@ -17,28 +18,28 @@ pub trait SmartDevice: Send + Sync {
     /// core impl that cannot perfectly distinguish reachable-non-match from no-answer (some
     /// vendor APIs conflate an HTTP 4xx with a transport failure) never causes a wrong guess:
     /// a host is only classified when SOME client returns `Ok(Some)`, else it is unrecognized.
-    fn probe(&self, target: &DeviceTarget) -> Result<Option<DeviceSnapshot>>;
+    async fn probe(&self, target: &DeviceTarget) -> Result<Option<DeviceSnapshot>>;
 
     /// One refresh. `Ok` = reachable reading; `Err` = unreadable (the consumer renders offline).
-    fn status(&self, target: &DeviceTarget) -> Result<DeviceSnapshot>;
+    async fn status(&self, target: &DeviceTarget) -> Result<DeviceSnapshot>;
 
     /// Switch a relay. `channel` = None targets the sole/first relay. Returns the CONFIRMED
     /// relay state read back from the device (never optimistic).
-    fn set_power(
+    async fn set_power(
         &self,
         target: &DeviceTarget,
         channel: Option<u8>,
         action: PowerAction,
     ) -> Result<Relay>;
 
-    fn firmware_version(&self, target: &DeviceTarget) -> Result<Option<String>>;
-    fn firmware_update(&self, target: &DeviceTarget, ota_url: Option<&str>) -> Result<()>;
-    fn config_get(&self, target: &DeviceTarget, setting: &str) -> Result<Value>;
-    fn config_set(&self, target: &DeviceTarget, setting: &str, value: &str) -> Result<Value>;
-    fn backup(&self, target: &DeviceTarget) -> Result<Vec<u8>>;
+    async fn firmware_version(&self, target: &DeviceTarget) -> Result<Option<String>>;
+    async fn firmware_update(&self, target: &DeviceTarget, ota_url: Option<&str>) -> Result<()>;
+    async fn config_get(&self, target: &DeviceTarget, setting: &str) -> Result<Value>;
+    async fn config_set(&self, target: &DeviceTarget, setting: &str, value: &str) -> Result<Value>;
+    async fn backup(&self, target: &DeviceTarget) -> Result<Vec<u8>>;
     /// A raw vendor command / RPC (Tasmota console, Shelly RPC method). The CALLER classifies
     /// it via `guardrail::classify` first; the core just executes and returns the raw JSON.
-    fn console(&self, target: &DeviceTarget, command: &str) -> Result<Value>;
+    async fn console(&self, target: &DeviceTarget, command: &str) -> Result<Value>;
 }
 
 /// A device found during discovery, already classified to a vendor.

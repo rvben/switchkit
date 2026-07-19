@@ -6,8 +6,8 @@
 //! confirms it via [`crate::device::SmartDevice::probe`].
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use futures::stream::{self, StreamExt};
 
 use crate::device::{Discovered, SmartDevice};
 use crate::error::{Error, Result};
@@ -87,45 +87,35 @@ pub fn detect_local_cidr() -> Option<String> {
 /// classifies the host and stops trying further clients for it. `Ok(None)` and
 /// `Err` are treated identically: "not this vendor, try the next client". A host
 /// that no client confirms is not returned - a vendor is never guessed.
-/// `concurrency` caps the number of in-flight probes (a thread pool, one worker
-/// per slot, bounded by the number of hosts).
-pub fn discover(
+/// `concurrency` caps the number of in-flight probes.
+pub async fn discover(
     clients: &[&dyn SmartDevice],
     hosts: &[String],
     concurrency: usize,
     credentials: Option<&DeviceCredentials>,
 ) -> Vec<Discovered> {
-    let next = AtomicUsize::new(0);
-    let found: Mutex<Vec<Discovered>> = Mutex::new(Vec::new());
-    let workers = concurrency.max(1).min(hosts.len().max(1));
-
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    let idx = next.fetch_add(1, Ordering::Relaxed);
-                    if idx >= hosts.len() {
-                        break;
-                    }
-                    let host = &hosts[idx];
-                    let target =
-                        DeviceTarget::new(host.clone()).with_credentials(credentials.cloned());
-                    for client in clients {
-                        if let Ok(Some(snapshot)) = client.probe(&target) {
-                            found.lock().unwrap().push(Discovered {
-                                host: host.clone(),
-                                vendor: client.vendor(),
-                                snapshot,
-                            });
-                            break;
-                        }
+    let mut result: Vec<Discovered> = stream::iter(hosts.iter().cloned())
+        .map(|host| {
+            let credentials = credentials.cloned();
+            async move {
+                let target = DeviceTarget::new(host).with_credentials(credentials);
+                for client in clients {
+                    if let Ok(Some(snapshot)) = client.probe(&target).await {
+                        return Some(Discovered {
+                            host: target.host.clone(),
+                            vendor: client.vendor(),
+                            snapshot,
+                        });
                     }
                 }
-            });
-        }
-    });
+                None
+            }
+        })
+        .buffer_unordered(concurrency.max(1))
+        .filter_map(|found| async move { found })
+        .collect()
+        .await;
 
-    let mut result = found.into_inner().unwrap();
     result.sort_by(|a, b| a.host.cmp(&b.host));
     result
 }
@@ -163,12 +153,13 @@ mod tests {
     /// returns an error if the test ever exercises it by mistake.
     struct FakeDevice(Vendor);
 
+    #[async_trait::async_trait]
     impl SmartDevice for FakeDevice {
         fn vendor(&self) -> Vendor {
             self.0
         }
 
-        fn probe(&self, target: &DeviceTarget) -> Result<Option<DeviceSnapshot>> {
+        async fn probe(&self, target: &DeviceTarget) -> Result<Option<DeviceSnapshot>> {
             if target.host == "192.0.2.5" {
                 Ok(Some(DeviceSnapshot {
                     host: target.host.clone(),
@@ -179,11 +170,11 @@ mod tests {
             }
         }
 
-        fn status(&self, _target: &DeviceTarget) -> Result<DeviceSnapshot> {
+        async fn status(&self, _target: &DeviceTarget) -> Result<DeviceSnapshot> {
             unimplemented!("FakeDevice does not support status")
         }
 
-        fn set_power(
+        async fn set_power(
             &self,
             _target: &DeviceTarget,
             _channel: Option<u8>,
@@ -192,19 +183,23 @@ mod tests {
             unimplemented!("FakeDevice does not support set_power")
         }
 
-        fn firmware_version(&self, _target: &DeviceTarget) -> Result<Option<String>> {
+        async fn firmware_version(&self, _target: &DeviceTarget) -> Result<Option<String>> {
             unimplemented!("FakeDevice does not support firmware_version")
         }
 
-        fn firmware_update(&self, _target: &DeviceTarget, _ota_url: Option<&str>) -> Result<()> {
+        async fn firmware_update(
+            &self,
+            _target: &DeviceTarget,
+            _ota_url: Option<&str>,
+        ) -> Result<()> {
             unimplemented!("FakeDevice does not support firmware_update")
         }
 
-        fn config_get(&self, _target: &DeviceTarget, _setting: &str) -> Result<Value> {
+        async fn config_get(&self, _target: &DeviceTarget, _setting: &str) -> Result<Value> {
             unimplemented!("FakeDevice does not support config_get")
         }
 
-        fn config_set(
+        async fn config_set(
             &self,
             _target: &DeviceTarget,
             _setting: &str,
@@ -213,23 +208,88 @@ mod tests {
             unimplemented!("FakeDevice does not support config_set")
         }
 
-        fn backup(&self, _target: &DeviceTarget) -> Result<Vec<u8>> {
+        async fn backup(&self, _target: &DeviceTarget) -> Result<Vec<u8>> {
             unimplemented!("FakeDevice does not support backup")
         }
 
-        fn console(&self, _target: &DeviceTarget, _command: &str) -> Result<Value> {
+        async fn console(&self, _target: &DeviceTarget, _command: &str) -> Result<Value> {
             unimplemented!("FakeDevice does not support console")
         }
     }
 
-    #[test]
-    fn discover_classifies_only_the_confirmed_host() {
+    /// A `SmartDevice` whose `probe` always fails, used to prove `discover` treats
+    /// a probe `Err` the same as a reachable non-match: skip to the next client,
+    /// never surface the error or misclassify the host.
+    struct FakeErrDevice(Vendor);
+
+    #[async_trait::async_trait]
+    impl SmartDevice for FakeErrDevice {
+        fn vendor(&self) -> Vendor {
+            self.0
+        }
+
+        async fn probe(&self, target: &DeviceTarget) -> Result<Option<DeviceSnapshot>> {
+            Err(Error::Network {
+                host: target.host.clone(),
+                message: "unreachable".to_string(),
+            })
+        }
+
+        async fn status(&self, _target: &DeviceTarget) -> Result<DeviceSnapshot> {
+            unimplemented!("FakeErrDevice does not support status")
+        }
+
+        async fn set_power(
+            &self,
+            _target: &DeviceTarget,
+            _channel: Option<u8>,
+            _action: PowerAction,
+        ) -> Result<Relay> {
+            unimplemented!("FakeErrDevice does not support set_power")
+        }
+
+        async fn firmware_version(&self, _target: &DeviceTarget) -> Result<Option<String>> {
+            unimplemented!("FakeErrDevice does not support firmware_version")
+        }
+
+        async fn firmware_update(
+            &self,
+            _target: &DeviceTarget,
+            _ota_url: Option<&str>,
+        ) -> Result<()> {
+            unimplemented!("FakeErrDevice does not support firmware_update")
+        }
+
+        async fn config_get(&self, _target: &DeviceTarget, _setting: &str) -> Result<Value> {
+            unimplemented!("FakeErrDevice does not support config_get")
+        }
+
+        async fn config_set(
+            &self,
+            _target: &DeviceTarget,
+            _setting: &str,
+            _value: &str,
+        ) -> Result<Value> {
+            unimplemented!("FakeErrDevice does not support config_set")
+        }
+
+        async fn backup(&self, _target: &DeviceTarget) -> Result<Vec<u8>> {
+            unimplemented!("FakeErrDevice does not support backup")
+        }
+
+        async fn console(&self, _target: &DeviceTarget, _command: &str) -> Result<Value> {
+            unimplemented!("FakeErrDevice does not support console")
+        }
+    }
+
+    #[tokio::test]
+    async fn discover_classifies_only_the_confirmed_host() {
         // `&dyn SmartDevice` compiling here proves the trait is object-safe.
         let fake = FakeDevice(Vendor::Tasmota);
         let clients: [&dyn SmartDevice; 1] = [&fake];
         let hosts = vec!["192.0.2.5".to_string(), "192.0.2.6".to_string()];
 
-        let found = discover(&clients, &hosts, 4, None);
+        let found = discover(&clients, &hosts, 4, None).await;
 
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].host, "192.0.2.5");
@@ -237,14 +297,30 @@ mod tests {
         assert_eq!(found[0].snapshot.host, "192.0.2.5");
     }
 
-    #[test]
-    fn discover_returns_empty_when_no_client_confirms() {
+    #[tokio::test]
+    async fn discover_returns_empty_when_no_client_confirms() {
         let fake = FakeDevice(Vendor::Shelly);
         let clients: [&dyn SmartDevice; 1] = [&fake];
         let hosts = vec!["192.0.2.6".to_string(), "192.0.2.7".to_string()];
 
-        let found = discover(&clients, &hosts, 4, None);
+        let found = discover(&clients, &hosts, 4, None).await;
 
         assert!(found.is_empty());
+    }
+
+    #[tokio::test]
+    async fn discover_treats_probe_err_like_no_match() {
+        // The first client errors on every probe; the second confirms. The
+        // error must be skipped, not surfaced, and must not block classification.
+        let err_device = FakeErrDevice(Vendor::Shelly);
+        let fake = FakeDevice(Vendor::Tasmota);
+        let clients: [&dyn SmartDevice; 2] = [&err_device, &fake];
+        let hosts = vec!["192.0.2.5".to_string()];
+
+        let found = discover(&clients, &hosts, 4, None).await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].host, "192.0.2.5");
+        assert_eq!(found[0].vendor, Vendor::Tasmota);
     }
 }
