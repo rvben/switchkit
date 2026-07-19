@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+/// The device's vendor. Non-exhaustive: new vendors are added over time and this
+/// must not become a breaking change for downstream `match` expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Vendor {
     Tasmota,
     Shelly,

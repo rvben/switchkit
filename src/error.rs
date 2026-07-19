@@ -4,7 +4,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// A vendor-neutral device error. Vendor cores map their transport/protocol errors
 /// onto these kinds so consumers handle failure uniformly.
+/// Non-exhaustive: new error kinds are added over time and this must not become
+/// a breaking change for downstream `match` expressions.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum Error {
     /// The device could not be reached / did not answer (a genuine no-answer).
     #[error("{host}: network: {message}")]
