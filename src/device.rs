@@ -42,10 +42,10 @@ pub trait SmartDevice: Send + Sync {
     async fn console(&self, target: &DeviceTarget, command: &str) -> Result<Value>;
 }
 
-/// A device found during discovery, already classified to a vendor.
+/// A device found during discovery, already classified to a vendor. The host lives on
+/// `snapshot.host` - not duplicated here.
 #[derive(Debug, Clone)]
 pub struct Discovered {
-    pub host: String,
     pub vendor: Vendor,
     pub snapshot: DeviceSnapshot,
 }

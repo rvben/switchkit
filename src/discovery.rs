@@ -102,7 +102,6 @@ pub async fn discover(
                 for client in clients {
                     if let Ok(Some(snapshot)) = client.probe(&target).await {
                         return Some(Discovered {
-                            host: target.host.clone(),
                             vendor: client.vendor(),
                             snapshot,
                         });
@@ -116,7 +115,7 @@ pub async fn discover(
         .collect()
         .await;
 
-    result.sort_by(|a, b| a.host.cmp(&b.host));
+    result.sort_by(|a, b| a.snapshot.host.cmp(&b.snapshot.host));
     result
 }
 
@@ -292,7 +291,6 @@ mod tests {
         let found = discover(&clients, &hosts, 4, None).await;
 
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].host, "192.0.2.5");
         assert_eq!(found[0].vendor, Vendor::Tasmota);
         assert_eq!(found[0].snapshot.host, "192.0.2.5");
     }
@@ -320,7 +318,7 @@ mod tests {
         let found = discover(&clients, &hosts, 4, None).await;
 
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].host, "192.0.2.5");
         assert_eq!(found[0].vendor, Vendor::Tasmota);
+        assert_eq!(found[0].snapshot.host, "192.0.2.5");
     }
 }

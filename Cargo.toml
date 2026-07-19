@@ -10,6 +10,7 @@ repository = "https://github.com/rvben/switchkit"
 homepage = "https://github.com/rvben/switchkit"
 readme = "README.md"
 keywords = ["tasmota", "shelly", "smart-home", "iot"]
+categories = ["network-programming", "hardware-support"]
 
 [dependencies]
 async-trait = "0.1"
