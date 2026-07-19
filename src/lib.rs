@@ -5,5 +5,9 @@
 //! so consumers can handle any supported device uniformly.
 
 pub mod error;
+pub mod model;
+pub mod target;
 
 pub use error::{Error, Result};
+pub use model::{Capabilities, Energy, Firmware, NetInfo, PowerAction, Relay, RelayState, Signal};
+pub use target::{DeviceCredentials, DeviceTarget, Vendor};
