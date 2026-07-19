@@ -1,0 +1,7 @@
+/target
+/dist
+docs/superpowers/
+CLAUDE.local.md
+CLAUDE.md
+.DS_Store
+*.swp
