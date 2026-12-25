@@ -56,7 +56,7 @@ jobs:
           components: rustfmt, clippy
       - uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1
         with:
-          tool: nextest
+          tool: nextest@0.9.143
       - name: Verify Cargo.lock is up to date
         run: cargo check --locked
       - name: Run tests
